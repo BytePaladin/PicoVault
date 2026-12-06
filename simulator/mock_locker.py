@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import queue
 import random
 import secrets
 import ssl
@@ -52,7 +53,7 @@ BAD_PIN_LOCKOUT_S = 30.0          # 30-second keypad lockout duration
 
 PINOUT = {
     1: {"tcrt_gpio": "GP26", "reed_gpio": "GP16", "servo_gpio": "GP14"},
-    2: {"tcrt_gpio": "GP27", "reed_gpio": "GP19", "servo_gpio": "GP15"},
+    2: {"tcrt_gpio": "GP27", "reed_gpio": "GP19", "servo_gpio": "GP18"},
     "ds18b20_gpio": "GP2",
     "esp32_uart": "UART1",
 }
@@ -1039,6 +1040,40 @@ class KioskStateMachine:
         return ev
 
 
+class WebhookMirror:
+    """Optional non-blocking HTTP webhook mirror for local v8 testing without EMQX Rules."""
+
+    def __init__(self, url: str = "", secret: str = "") -> None:
+        self.url = url.strip()
+        self.secret = secret
+        self._q: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=200)
+        if self.url:
+            t = threading.Thread(target=self._worker, daemon=True)
+            t.start()
+
+    def send(self, topic: str, payload: Any) -> None:
+        if not self.url:
+            return
+        try:
+            self._q.put_nowait((topic, payload))
+        except queue.Full:
+            pass
+
+    def _worker(self) -> None:
+        while True:
+            topic, payload = self._q.get()
+            try:
+                body = json.dumps({"topic": topic, "payload": payload}).encode("utf-8")
+                headers = {"Content-Type": "application/json"}
+                if self.secret:
+                    headers["X-PicoVault-Webhook-Secret"] = self.secret
+                req = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=4):
+                    pass
+            except Exception as exc:
+                print(f"\n[WEBHOOK] Delivery warning ({exc})", file=sys.stderr)
+
+
 # ---------------------------------------------------------------------------
 # MQTT Runner + Interactive Hardware CLI
 # ---------------------------------------------------------------------------
@@ -1053,6 +1088,8 @@ class SimulatorRunner:
         kiosk_id: str,
         cloudinary_cloud: str,
         cloudinary_preset: str,
+        webhook_url: str = "",
+        webhook_secret: str = "",
     ) -> None:
         if mqtt is None:
             raise RuntimeError("paho-mqtt is not installed. Run: pip install -r simulator/requirements.txt")
@@ -1060,6 +1097,7 @@ class SimulatorRunner:
         self.kiosk_id = kiosk_id
         self.prefix = f"smartlocker/{kiosk_id}"
         self.uploader = CloudinaryUploader(cloudinary_cloud, cloudinary_preset)
+        self.webhook = WebhookMirror(webhook_url, webhook_secret)
         self.sm = KioskStateMachine(kiosk_id=kiosk_id, uploader=self.uploader)
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
@@ -1108,6 +1146,7 @@ class SimulatorRunner:
 
         try:
             self.client.publish(f"{self.prefix}/status", payload="offline", qos=1, retain=True)
+            self.webhook.send(f"{self.prefix}/status", "offline")
             self.client.disconnect()
         finally:
             self.client.loop_stop()
@@ -1119,6 +1158,7 @@ class SimulatorRunner:
         print("[MQTT] Connected to EMQX Cloud Serverless over TLS.")
         client.subscribe(f"{self.prefix}/cmd", qos=1)
         client.publish(f"{self.prefix}/status", payload="online", qos=1, retain=True)
+        self.webhook.send(f"{self.prefix}/status", "online")
         with self.lock:
             self._publish_state()
         self.connected_event.set()
@@ -1163,18 +1203,21 @@ class SimulatorRunner:
 
         for ev in result.get("events", []):
             self.client.publish(f"{self.prefix}/events", json.dumps(ev), qos=1, retain=False)
+            self.webhook.send(f"{self.prefix}/events", ev)
             print(f"\n[EVENT:{ev['severity'].upper()}] {ev['type']} -> {ev['message']}")
 
         for media_msg in result.get("media", []):
             self.client.publish(f"{self.prefix}/media", json.dumps(media_msg), qos=1, retain=False)
+            self.webhook.send(f"{self.prefix}/media", media_msg)
             print(f"[ESP32-S3] Media pushed ({media_msg['kind']}, {media_msg['source']}): {media_msg['url'][:70]}...")
 
         if result.get("state_changed"):
             self._publish_state()
 
     def _publish_state(self) -> None:
-        state_json = json.dumps(self.sm.to_public_state())
-        self.client.publish(f"{self.prefix}/state", state_json, qos=1, retain=True)
+        state_obj = self.sm.to_public_state()
+        self.client.publish(f"{self.prefix}/state", json.dumps(state_obj), qos=1, retain=True)
+        self.webhook.send(f"{self.prefix}/state", state_obj)
 
     # ------------------------------------------------------------------
     # Interactive CLI Helpers
@@ -1332,6 +1375,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--kiosk-id", default=None, help="Kiosk ID (default: kiosk-01)")
     parser.add_argument("--cloudinary-cloud", default=None, help="Cloudinary cloud name")
     parser.add_argument("--cloudinary-preset", default=None, help="Cloudinary unsigned preset (default: smart_locker)")
+    parser.add_argument("--webhook-url", default=None, help="Optional local v8 webhook URL (e.g. http://localhost:3000/api/webhooks/emqx)")
+    parser.add_argument("--webhook-secret", default=None, help="Optional X-PicoVault-Webhook-Secret header value")
     args = parser.parse_args(argv)
 
     env_file_vars = _load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -1355,6 +1400,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     kiosk_id = cfg(args.kiosk_id, "KIOSK_ID", "kiosk-01")
     cloud_name = cfg(args.cloudinary_cloud, "CLOUDINARY_CLOUD_NAME", "")
     cloud_preset = cfg(args.cloudinary_preset, "CLOUDINARY_UPLOAD_PRESET", "smart_locker")
+    webhook_url = cfg(args.webhook_url, "WEBHOOK_URL", "")
+    webhook_secret = cfg(args.webhook_secret, "WEBHOOK_SECRET", "")
 
     runner = SimulatorRunner(
         host=host,
@@ -1364,6 +1411,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         kiosk_id=kiosk_id,
         cloudinary_cloud=cloud_name,
         cloudinary_preset=cloud_preset,
+        webhook_url=webhook_url,
+        webhook_secret=webhook_secret,
     )
     runner.start()
     runner.run_cli()

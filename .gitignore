@@ -1,8 +1,12 @@
 # Secrets & local configuration
-cloud_web/config.js
 .env
 .env.*
 !.env.example
+cloud_web/config.js
+
+# Node / Vercel
+node_modules/
+.vercel/
 
 # Python
 __pycache__/

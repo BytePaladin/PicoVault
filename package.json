@@ -1,0 +1,17 @@
+{
+  "name": "picovault",
+  "version": "8.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^0.10.4",
+    "jsonwebtoken": "^9.0.2",
+    "mqtt": "^5.10.1"
+  }
+}

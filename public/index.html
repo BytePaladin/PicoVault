@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PicoVault — Smart Parcel Kiosk (v8)</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <!-- Login View (Shown when unauthenticated) -->
+  <main id="loginView" class="login-shell hidden">
+    <section class="login-card">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">PV</div>
+        <div>
+          <h1>PicoVault</h1>
+          <p class="subtitle">Shared Building Smart Parcel Kiosk · v8</p>
+        </div>
+      </div>
+
+      <p class="muted small">
+        Sign in with the resident account provisioned by your building administrator (username or account number).
+      </p>
+
+      <form id="loginForm" class="stack-form">
+        <label class="field">
+          <span>Username or Account #</span>
+          <input id="loginIdentifier" type="text" autocomplete="username" placeholder="e.g. resident_4b or PV-1001" required />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••" required />
+        </label>
+        <div id="loginError" class="form-error hidden" role="alert"></div>
+        <button id="loginSubmitBtn" class="btn btn-primary" type="submit">Sign In to PicoVault</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Authenticated App Shell -->
+  <div id="appShell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">PV</div>
+        <div>
+          <h1>PicoVault</h1>
+          <p class="subtitle" id="userIdentityLabel">Flat -- · Account --</p>
+        </div>
+      </div>
+
+      <div class="status-pills">
+        <span id="syncStatusPill" class="pill pill-neutral" title="HTTPS Poll Sync (/api/kiosk/snapshot)">
+          <span class="dot"></span>
+          <span>Sync: Connecting</span>
+        </span>
+        <span id="lwtStatusPill" class="pill pill-neutral" title="Pico W Last Will & Testament">
+          <span class="dot"></span>
+          <span>Pico W: Unknown</span>
+        </span>
+        <span id="tempStatusPill" class="pill pill-neutral" title="DS18B20 1-Wire (GP2) · Overheat >= 32.0°C">
+          <span>DS18B20: --.- °C</span>
+        </span>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="themeToggleBtn" class="btn btn-icon" type="button" aria-label="Toggle theme" title="Toggle Dark / Light theme">
+          ☀
+        </button>
+        <button id="logoutBtn" class="btn btn-secondary" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs" aria-label="PicoVault sections">
+      <button class="nav-tab active" data-tab="dashboard" type="button">Dashboard</button>
+      <button class="nav-tab" data-tab="bookings" type="button">
+        My Bookings <span id="myBookingsBadge" class="badge hidden">0</span>
+      </button>
+      <button class="nav-tab" data-tab="account" type="button">Account Settings</button>
+      <button id="adminNavTab" class="nav-tab hidden" data-tab="admin" type="button">Admin Panel</button>
+    </nav>
+
+    <!-- Force Password Change Banner -->
+    <section id="mustChangeBanner" class="setup-notice hidden" aria-live="polite">
+      <div>
+        <strong>Temporary Password Active.</strong>
+        Please update your password in <strong>Account Settings</strong> to secure your resident account.
+      </div>
+      <button id="goToAccountBtn" class="btn btn-primary btn-sm" type="button">Update Password</button>
+    </section>
+
+    <!-- Critical Alert Banners -->
+    <section id="alertBanners" class="alert-stack" aria-live="assertive"></section>
+
+    <!-- TAB 1: Dashboard -->
+    <section id="tab-dashboard" class="tab-panel">
+      <div class="section-head">
+        <h2>Shared Locker Compartments</h2>
+        <span class="hint-text">Physical 4×4 keypad unlock only · Reservations bound to your locked Flat #</span>
+      </div>
+
+      <div class="boxes-grid">
+        <!-- Box 1 -->
+        <article class="box-card" id="boxCard1">
+          <div class="box-card-header">
+            <div>
+              <span class="box-label">Compartment</span>
+              <h3>Box 1</h3>
+            </div>
+            <span id="box1Status" class="status-badge status-available">AVAILABLE</span>
+          </div>
+
+          <div id="box1Booking" class="booking-summary">
+            <p class="muted">Ready for resident reservation.</p>
+          </div>
+
+          <div class="telemetry-panel">
+            <div class="telemetry-row">
+              <span class="tel-label">SG90 Servo (GP14)</span>
+              <span id="box1Servo" class="tel-val">0° · Locked</span>
+            </div>
+            <div class="telemetry-row">
+              <span class="tel-label">MC-38 Reed (GP16)</span>
+              <span id="box1Door" class="tel-val">Closed</span>
+            </div>
+            <div class="telemetry-row">
+              <span class="tel-label">TCRT5000 IR (GP26)</span>
+              <span id="box1Parcel" class="tel-val">Empty (58,000)</span>
+            </div>
+            <div class="adc-meter" title="MicroPython read_u16() 0–65535 (<= 30,000 = Parcel Present)">
+              <div class="adc-threshold-mark" style="left: 45.78%;"></div>
+              <div id="box1AdcBar" class="adc-fill" style="width: 88.5%;"></div>
+            </div>
+            <div class="adc-scale">
+              <span>0 (Parcel)</span>
+              <span>Threshold: 30,000</span>
+              <span>65,535 (Empty)</span>
+            </div>
+          </div>
+
+          <div id="box1Actions" class="box-actions"></div>
+        </article>
+
+        <!-- Box 2 -->
+        <article class="box-card" id="boxCard2">
+          <div class="box-card-header">
+            <div>
+              <span class="box-label">Compartment</span>
+              <h3>Box 2</h3>
+            </div>
+            <span id="box2Status" class="status-badge status-available">AVAILABLE</span>
+          </div>
+
+          <div id="box2Booking" class="booking-summary">
+            <p class="muted">Ready for resident reservation.</p>
+          </div>
+
+          <div class="telemetry-panel">
+            <div class="telemetry-row">
+              <span class="tel-label">SG90 Servo (GP18)</span>
+              <span id="box2Servo" class="tel-val">0° · Locked</span>
+            </div>
+            <div class="telemetry-row">
+              <span class="tel-label">MC-38 Reed (GP19)</span>
+              <span id="box2Door" class="tel-val">Closed</span>
+            </div>
+            <div class="telemetry-row">
+              <span class="tel-label">TCRT5000 IR (GP27)</span>
+              <span id="box2Parcel" class="tel-val">Empty (58,000)</span>
+            </div>
+            <div class="adc-meter" title="MicroPython read_u16() 0–65535 (<= 30,000 = Parcel Present)">
+              <div class="adc-threshold-mark" style="left: 45.78%;"></div>
+              <div id="box2AdcBar" class="adc-fill" style="width: 88.5%;"></div>
+            </div>
+            <div class="adc-scale">
+              <span>0 (Parcel)</span>
+              <span>Threshold: 30,000</span>
+              <span>65,535 (Empty)</span>
+            </div>
+          </div>
+
+          <div id="box2Actions" class="box-actions"></div>
+        </article>
+      </div>
+
+      <!-- Event Log -->
+      <section class="log-section">
+        <div class="section-head">
+          <h2>Hardware & Security Event Log</h2>
+          <div class="filter-tabs" role="tablist">
+            <button class="filter-tab active" data-filter="all" type="button">All</button>
+            <button class="filter-tab" data-filter="alerts" type="button">Alerts</button>
+            <button class="filter-tab" data-filter="box1" type="button">Box 1</button>
+            <button class="filter-tab" data-filter="box2" type="button">Box 2</button>
+          </div>
+        </div>
+        <div id="eventLogList" class="event-log-list"></div>
+      </section>
+    </section>
+
+    <!-- TAB 2: My Bookings -->
+    <section id="tab-bookings" class="tab-panel hidden">
+      <div class="section-head">
+        <h2>My Bookings & Proof Gallery</h2>
+        <span class="hint-text">Only your account's 6-digit keypad PINs and Cloudinary photos are shown here</span>
+      </div>
+      <div id="myBookingsList" class="bookings-grid"></div>
+    </section>
+
+    <!-- TAB 3: Account Settings -->
+    <section id="tab-account" class="tab-panel hidden">
+      <div class="section-head">
+        <h2>Account Settings</h2>
+        <span class="hint-text">Account #, Flat #, and Role are admin-provisioned and immutable</span>
+      </div>
+      <div class="account-grid">
+        <div class="card">
+          <h3>Immutable Building Identity</h3>
+          <div class="immutable-grid">
+            <label class="field">
+              <span>Account # (Locked)</span>
+              <input id="accAccountNumber" type="text" disabled />
+            </label>
+            <label class="field">
+              <span>Flat # (Locked)</span>
+              <input id="accFlatNo" type="text" disabled />
+            </label>
+            <label class="field">
+              <span>Role (Locked)</span>
+              <input id="accRole" type="text" disabled />
+            </label>
+          </div>
+        </div>
+
+        <form id="profileForm" class="card stack-form">
+          <h3>Update Username or Password</h3>
+          <label class="field">
+            <span>Username</span>
+            <input id="accUsername" type="text" minlength="3" maxlength="32" required />
+          </label>
+          <label class="field">
+            <span>Current Password (required if changing password)</span>
+            <input id="accCurrentPassword" type="password" autocomplete="current-password" placeholder="Leave blank if only changing username" />
+          </label>
+          <label class="field">
+            <span>New Password (min 8 chars)</span>
+            <input id="accNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Leave blank to keep current password" />
+          </label>
+          <button id="profileSaveBtn" class="btn btn-primary" type="submit">Save Profile Changes</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- TAB 4: Admin Panel -->
+    <section id="tab-admin" class="tab-panel hidden">
+      <div class="section-head">
+        <h2>Building Admin Console</h2>
+        <span class="hint-text">Provision resident accounts, manage access, and audit intruder snapshots</span>
+      </div>
+
+      <div class="admin-grid">
+        <form id="createResidentForm" class="card stack-form">
+          <h3>Provision New Resident Account</h3>
+          <div class="form-row-2">
+            <label class="field">
+              <span>Account # (Immutable)</span>
+              <input id="newAccNumber" type="text" placeholder="e.g. PV-1001" required />
+            </label>
+            <label class="field">
+              <span>Flat # (Immutable)</span>
+              <input id="newFlatNo" type="text" placeholder="e.g. 4B" required />
+            </label>
+          </div>
+          <div class="form-row-2">
+            <label class="field">
+              <span>Temp Username</span>
+              <input id="newUsername" type="text" placeholder="e.g. resident_4b" required />
+            </label>
+            <label class="field">
+              <span>Temp Password (min 8)</span>
+              <input id="newTempPassword" type="password" minlength="8" placeholder="TempPass123!" required />
+            </label>
+          </div>
+          <button id="createResidentBtn" class="btn btn-primary" type="submit">Create Resident Account</button>
+        </form>
+
+        <div class="card">
+          <div class="section-head">
+            <h3>Provisioned Accounts</h3>
+            <button id="refreshUsersBtn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table class="users-table">
+              <thead>
+                <tr>
+                  <th>Account #</th>
+                  <th>Flat</th>
+                  <th>Username</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminUsersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Intruder & Tamper Snapshots (TAMPER / BAD_PIN)</h3>
+        <div id="intruderMediaGrid" class="photo-gallery"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Reserve Box Modal -->
+  <div id="reserveModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="reserveModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="reserveModalTitle">Reserve Box</h2>
+        <button class="btn btn-icon modal-close" data-close="reserveModal" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="reserveForm" class="modal-body">
+        <input id="reserveBoxId" type="hidden" />
+        <p class="muted small">
+          This reservation is bound to your verified building identity. Pico W will generate your 6-digit Drop-Off & Pickup PINs.
+        </p>
+        <label class="field">
+          <span>Locked Flat #</span>
+          <input id="reserveFlatLocked" type="text" disabled />
+        </label>
+        <label class="checkbox-field">
+          <input id="reservePerishableInput" type="checkbox" />
+          <span>Perishable delivery (food / medicine — monitor DS18B20 ≥ 32.0 °C)</span>
+        </label>
+        <div class="modal-footer">
+          <button class="btn btn-secondary modal-close" data-close="reserveModal" type="button">Cancel</button>
+          <button id="reserveSubmitBtn" class="btn btn-primary" type="submit">Confirm Reservation</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Admin Reset Password Modal -->
+  <div id="resetPwModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="resetPwTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="resetPwTitle">Reset Resident Password</h2>
+        <button class="btn btn-icon modal-close" data-close="resetPwModal" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="resetPwForm" class="modal-body">
+        <input id="resetPwUserId" type="hidden" />
+        <p id="resetPwTargetLabel" class="muted small"></p>
+        <label class="field">
+          <span>New Temporary Password (min 8 chars)</span>
+          <input id="resetPwInput" type="password" minlength="8" required />
+        </label>
+        <div class="modal-footer">
+          <button class="btn btn-secondary modal-close" data-close="resetPwModal" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Reset Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Photo Lightbox Modal -->
+  <div id="photoModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="photoModalTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2 id="photoModalTitle">ESP32-S3 Snapshot</h2>
+        <button class="btn btn-icon modal-close" data-close="photoModal" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body photo-modal-body">
+        <img id="photoModalImg" src="" alt="ESP32-S3 Snapshot" />
+        <p id="photoModalMeta" class="muted small"></p>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+</body>
+</html>
