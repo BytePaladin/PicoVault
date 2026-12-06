@@ -190,31 +190,45 @@
   }
 
   function renderTopbar() {
+    const isAdmin = state.user?.role === "admin";
     const syncEl = $("syncStatusPill");
     syncEl.className = `pill ${state.syncOk ? "pill-ok" : "pill-warn"}`;
-    syncEl.innerHTML = `<span class="dot"></span><span>${state.syncOk ? "Sync: Live" : "Sync: Retrying"}</span>`;
+    syncEl.innerHTML = `<span class="dot"></span><span>${
+      state.syncOk ? (isAdmin ? "Sync: Live" : "Live") : isAdmin ? "Sync: Retrying" : "Reconnecting"
+    }</span>`;
 
     const kiosk = state.snapshot?.kiosk;
     const lwtEl = $("lwtStatusPill");
     lwtEl.className = "pill";
+    const deviceLabel = isAdmin ? "Pico W" : "Kiosk";
     if (kiosk?.lwt_status === "online") {
       lwtEl.classList.add("pill-ok");
-      lwtEl.innerHTML = `<span class="dot"></span><span>Pico W: Online</span>`;
+      lwtEl.innerHTML = `<span class="dot"></span><span>${deviceLabel}: Online</span>`;
     } else if (kiosk?.lwt_status === "offline") {
       lwtEl.classList.add("pill-danger");
-      lwtEl.innerHTML = `<span class="dot"></span><span>Pico W: Offline (LWT)</span>`;
+      lwtEl.innerHTML = `<span class="dot"></span><span>${deviceLabel}: Offline${isAdmin ? " (LWT)" : ""}</span>`;
     } else {
-      lwtEl.innerHTML = `<span class="dot"></span><span>Pico W: Unknown</span>`;
+      lwtEl.innerHTML = `<span class="dot"></span><span>${deviceLabel}: ${isAdmin ? "Unknown" : "Connecting"}</span>`;
     }
 
     const tempEl = $("tempStatusPill");
     tempEl.className = "pill";
     const temp = kiosk?.telemetry?.temp_c;
+    const tempPrefix = isAdmin ? "DS18B20" : "Temp";
     if (typeof temp === "number") {
-      tempEl.textContent = `DS18B20: ${temp.toFixed(1)} °C`;
+      tempEl.textContent = `${tempPrefix}: ${temp.toFixed(1)} °C`;
       tempEl.classList.add(kiosk.telemetry.overheat_alert ? "pill-danger" : "pill-ok");
     } else {
-      tempEl.textContent = "DS18B20: --.- °C";
+      tempEl.textContent = `${tempPrefix}: --.- °C`;
+    }
+
+    if ($("dashboardHintText")) {
+      $("dashboardHintText").textContent = isAdmin
+        ? "Physical 4×4 keypad unlock only · Reservations bound to resident Flat #"
+        : "Enter your PIN on the kiosk keypad to unlock · Reservations are linked to your flat";
+    }
+    if ($("eventLogTitle")) {
+      $("eventLogTitle").textContent = isAdmin ? "Hardware & Security Event Log" : "Activity Log";
     }
 
     const activeCount = (state.snapshot?.bookings || []).filter(
@@ -240,8 +254,16 @@
       banners.push(`
         <div class="alert-banner">
           <div>
-            <div class="alert-banner-title">OVERHEAT ALERT · DS18B20 ${Number(kiosk.telemetry.temp_c).toFixed(1)} °C (≥ 32.0 °C)</div>
-            <div class="small">Internal kiosk enclosure exceeded safe threshold for perishable deliveries.</div>
+            <div class="alert-banner-title">${
+              isAdmin
+                ? `OVERHEAT ALERT · DS18B20 ${Number(kiosk.telemetry.temp_c).toFixed(1)} °C (≥ 32.0 °C)`
+                : `High Kiosk Temperature · ${Number(kiosk.telemetry.temp_c).toFixed(1)} °C`
+            }</div>
+            <div class="small">${
+              isAdmin
+                ? "Internal kiosk enclosure exceeded safe threshold for perishable deliveries."
+                : "Locker interior is warm; please retrieve perishable deliveries promptly."
+            }</div>
           </div>
         </div>
       `);
@@ -251,8 +273,16 @@
       banners.push(`
         <div class="alert-banner">
           <div>
-            <div class="alert-banner-title">BAD_PIN_LOCKOUT · 4×4 Keypad Locked (${kiosk.security.keypad_lockout_remaining_s}s)</div>
-            <div class="small">3 consecutive wrong PINs detected. ESP32-S3 captured an intruder snapshot.</div>
+            <div class="alert-banner-title">${
+              isAdmin
+                ? `BAD_PIN_LOCKOUT · 4×4 Keypad Locked (${kiosk.security.keypad_lockout_remaining_s}s)`
+                : `Keypad Temporarily Locked (${kiosk.security.keypad_lockout_remaining_s}s)`
+            }</div>
+            <div class="small">${
+              isAdmin
+                ? "3 consecutive wrong PINs detected. ESP32-S3 captured an intruder snapshot."
+                : "Too many wrong PIN attempts on the kiosk keypad. Please wait before trying again."
+            }</div>
           </div>
         </div>
       `);
@@ -266,8 +296,14 @@
         banners.push(`
           <div class="alert-banner">
             <div>
-              <div class="alert-banner-title">FORCED_OPEN_TAMPER · Box ${bid}</div>
-              <div class="small">MC-38 reed switch opened while SG90 was locked (0°).</div>
+              <div class="alert-banner-title">${
+                isAdmin ? `FORCED_OPEN_TAMPER · Box ${bid}` : `Security Alert · Box ${bid}`
+              }</div>
+              <div class="small">${
+                isAdmin
+                  ? "MC-38 reed switch opened while SG90 was locked (0°)."
+                  : "Compartment door opened unexpectedly. Building admin has been notified."
+              }</div>
             </div>
             ${
               isAdmin
@@ -282,8 +318,14 @@
         banners.push(`
           <div class="alert-banner warning">
             <div>
-              <div class="alert-banner-title">EMPTY_DROP_REJECTED · Box ${bid}</div>
-              <div class="small">Door closed with TCRT5000 ADC=${Number(box.adc_raw).toLocaleString()} (&gt; 30,000 empty). Reservation kept active.</div>
+              <div class="alert-banner-title">${
+                isAdmin ? `EMPTY_DROP_REJECTED · Box ${bid}` : `No Parcel Detected · Box ${bid}`
+              }</div>
+              <div class="small">${
+                isAdmin
+                  ? `Door closed with TCRT5000 ADC=${Number(box.adc_raw).toLocaleString()} (&gt; 30,000 empty). Reservation kept active.`
+                  : "Door was closed without a parcel inside. Your reservation stays active."
+              }</div>
             </div>
             <button class="btn btn-secondary btn-sm" data-dismiss-empty="${bid}" type="button">Dismiss</button>
           </div>
@@ -348,18 +390,38 @@
         `;
       }
 
+      const hardwareLabels = {
+        1: { servo: "SG90 Servo (GP14)", door: "MC-38 Reed (GP16)", parcel: "TCRT5000 IR (GP26)" },
+        2: { servo: "SG90 Servo (GP18)", door: "MC-38 Reed (GP19)", parcel: "TCRT5000 IR (GP27)" },
+      }[bid];
+
+      $(`box${bid}ServoLabel`).textContent = isAdmin ? hardwareLabels.servo : "Lock";
+      $(`box${bid}DoorLabel`).textContent = isAdmin ? hardwareLabels.door : "Door";
+      $(`box${bid}ParcelLabel`).textContent = isAdmin ? hardwareLabels.parcel : "Contents";
+
       const servoEl = $(`box${bid}Servo`);
-      servoEl.textContent = box.servo_angle === 90 ? "90° · Unlocked" : "0° · Locked";
+      servoEl.textContent = isAdmin
+        ? box.servo_angle === 90
+          ? "90° · Unlocked"
+          : "0° · Locked"
+        : box.servo_angle === 90
+          ? "Unlocked"
+          : "Locked";
       servoEl.className = `tel-val ${box.servo_angle === 90 ? "ok" : ""}`;
 
       const doorEl = $(`box${bid}Door`);
-      doorEl.textContent = box.door_open ? "OPEN" : "Closed";
+      doorEl.textContent = box.door_open ? "Open" : "Closed";
       doorEl.className = `tel-val ${box.tamper_alert ? "alert" : box.door_open ? "ok" : ""}`;
 
       const adcVal = Number(box.adc_raw ?? 58000);
       const parcelEl = $(`box${bid}Parcel`);
-      parcelEl.textContent = `${box.parcel_present ? "PARCEL" : "Empty"} (${adcVal.toLocaleString()})`;
+      parcelEl.textContent = isAdmin
+        ? `${box.parcel_present ? "PARCEL" : "Empty"} (${adcVal.toLocaleString()})`
+        : box.parcel_present
+          ? "Parcel inside"
+          : "Empty";
       parcelEl.className = `tel-val ${box.parcel_present ? "ok" : ""}`;
+      $(`box${bid}AdcWrap`).classList.toggle("hidden", !isAdmin);
       $(`box${bid}AdcBar`).style.width = `${Math.max(0, Math.min(100, (adcVal / 65535) * 100)).toFixed(1)}%`;
 
       const actionsEl = $(`box${bid}Actions`);
@@ -467,7 +529,7 @@
             }
 
             <div>
-              <strong>ESP32-S3 Proof Gallery (${b.photos?.length || 0})</strong>
+              <strong>${state.user?.role === "admin" ? "ESP32-S3 Proof Gallery" : "Delivery & Pickup Photos"} (${b.photos?.length || 0})</strong>
               ${photosHtml}
             </div>
           </article>

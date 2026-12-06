@@ -97,7 +97,7 @@
     <section id="tab-dashboard" class="tab-panel">
       <div class="section-head">
         <h2>Shared Locker Compartments</h2>
-        <span class="hint-text">Physical 4×4 keypad unlock only · Reservations bound to your locked Flat #</span>
+        <span id="dashboardHintText" class="hint-text">Enter your PIN on the kiosk keypad to unlock · Reservations are linked to your flat</span>
       </div>
 
       <div class="boxes-grid">
@@ -117,25 +117,27 @@
 
           <div class="telemetry-panel">
             <div class="telemetry-row">
-              <span class="tel-label">SG90 Servo (GP14)</span>
-              <span id="box1Servo" class="tel-val">0° · Locked</span>
+              <span id="box1ServoLabel" class="tel-label">Lock</span>
+              <span id="box1Servo" class="tel-val">Locked</span>
             </div>
             <div class="telemetry-row">
-              <span class="tel-label">MC-38 Reed (GP16)</span>
+              <span id="box1DoorLabel" class="tel-label">Door</span>
               <span id="box1Door" class="tel-val">Closed</span>
             </div>
             <div class="telemetry-row">
-              <span class="tel-label">TCRT5000 IR (GP26)</span>
-              <span id="box1Parcel" class="tel-val">Empty (58,000)</span>
+              <span id="box1ParcelLabel" class="tel-label">Contents</span>
+              <span id="box1Parcel" class="tel-val">Empty</span>
             </div>
-            <div class="adc-meter" title="MicroPython read_u16() 0–65535 (<= 30,000 = Parcel Present)">
-              <div class="adc-threshold-mark" style="left: 45.78%;"></div>
-              <div id="box1AdcBar" class="adc-fill" style="width: 88.5%;"></div>
-            </div>
-            <div class="adc-scale">
-              <span>0 (Parcel)</span>
-              <span>Threshold: 30,000</span>
-              <span>65,535 (Empty)</span>
+            <div id="box1AdcWrap" class="hidden">
+              <div class="adc-meter" title="MicroPython read_u16() 0–65535 (<= 30,000 = Parcel Present)">
+                <div class="adc-threshold-mark" style="left: 45.78%;"></div>
+                <div id="box1AdcBar" class="adc-fill" style="width: 88.5%;"></div>
+              </div>
+              <div class="adc-scale">
+                <span>0 (Parcel)</span>
+                <span>Threshold: 30,000</span>
+                <span>65,535 (Empty)</span>
+              </div>
             </div>
           </div>
 
@@ -158,25 +160,27 @@
 
           <div class="telemetry-panel">
             <div class="telemetry-row">
-              <span class="tel-label">SG90 Servo (GP18)</span>
-              <span id="box2Servo" class="tel-val">0° · Locked</span>
+              <span id="box2ServoLabel" class="tel-label">Lock</span>
+              <span id="box2Servo" class="tel-val">Locked</span>
             </div>
             <div class="telemetry-row">
-              <span class="tel-label">MC-38 Reed (GP19)</span>
+              <span id="box2DoorLabel" class="tel-label">Door</span>
               <span id="box2Door" class="tel-val">Closed</span>
             </div>
             <div class="telemetry-row">
-              <span class="tel-label">TCRT5000 IR (GP27)</span>
-              <span id="box2Parcel" class="tel-val">Empty (58,000)</span>
+              <span id="box2ParcelLabel" class="tel-label">Contents</span>
+              <span id="box2Parcel" class="tel-val">Empty</span>
             </div>
-            <div class="adc-meter" title="MicroPython read_u16() 0–65535 (<= 30,000 = Parcel Present)">
-              <div class="adc-threshold-mark" style="left: 45.78%;"></div>
-              <div id="box2AdcBar" class="adc-fill" style="width: 88.5%;"></div>
-            </div>
-            <div class="adc-scale">
-              <span>0 (Parcel)</span>
-              <span>Threshold: 30,000</span>
-              <span>65,535 (Empty)</span>
+            <div id="box2AdcWrap" class="hidden">
+              <div class="adc-meter" title="MicroPython read_u16() 0–65535 (<= 30,000 = Parcel Present)">
+                <div class="adc-threshold-mark" style="left: 45.78%;"></div>
+                <div id="box2AdcBar" class="adc-fill" style="width: 88.5%;"></div>
+              </div>
+              <div class="adc-scale">
+                <span>0 (Parcel)</span>
+                <span>Threshold: 30,000</span>
+                <span>65,535 (Empty)</span>
+              </div>
             </div>
           </div>
 
@@ -187,7 +191,7 @@
       <!-- Event Log -->
       <section class="log-section">
         <div class="section-head">
-          <h2>Hardware & Security Event Log</h2>
+          <h2 id="eventLogTitle">Activity Log</h2>
           <div class="filter-tabs" role="tablist">
             <button class="filter-tab active" data-filter="all" type="button">All</button>
             <button class="filter-tab" data-filter="alerts" type="button">Alerts</button>
