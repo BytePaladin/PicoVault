@@ -3,6 +3,12 @@
 .env.*
 !.env.example
 cloud_web/config.js
+run.txt
+firmware/pico_w/secrets.json
+firmware/pico_w/state.json
+firmware/pico_w/state.json.tmp
+firmware/pico_w/*.tmp
+firmware/esp32_s3_cam/config.h
 
 # Node / Vercel
 node_modules/
