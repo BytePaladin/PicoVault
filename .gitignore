@@ -9,6 +9,15 @@ firmware/pico_w/state.json
 firmware/pico_w/state.json.tmp
 firmware/pico_w/*.tmp
 firmware/esp32_s3_cam/config.h
+firmware/esp32_s3_cam/build/
+firmware v2/pico_w/secrets.json
+firmware v2/pico_w/state.json
+firmware v2/pico_w/state.json.tmp
+firmware v2/pico_w/*.tmp
+firmware v2/esp32_s3_cam/config.h
+firmware v2/esp32_s3_cam/build/
+firmware/.venv/
+firmware/.tools/
 
 # Node / Vercel
 node_modules/
