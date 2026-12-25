@@ -51,14 +51,16 @@ def test_reeds(seconds=10):
 
 
 def test_tcrt(seconds=10):
-    print("\n--- TCRT5000 Calibration (Threshold <= %d = PARCEL) ---" % config.TCRT_THRESHOLD_U16)
+    mode = "ACTIVE_LOW (<= %d)" % config.TCRT_THRESHOLD_U16 if config.TCRT_ACTIVE_LOW else "ACTIVE_HIGH (>= %d)" % config.TCRT_THRESHOLD_U16
+    print("\n--- IR Floor Sensor Calibration [%s = PARCEL] ---" % mode)
+    print("Tip: Place a box 3-5mm above sensor. If reading jumps HIGH (>30000), set TCRT_ACTIVE_LOW = False in config.py.")
     t1 = TcrtIrSensor(config.BOX_PINS[1]["tcrt_pin"])
     t2 = TcrtIrSensor(config.BOX_PINS[2]["tcrt_pin"])
     for _ in range(seconds * 4):
         a1 = t1.read_u16_median()
         a2 = t2.read_u16_median()
-        v1 = "PARCEL" if a1 <= config.TCRT_THRESHOLD_U16 else "EMPTY"
-        v2 = "PARCEL" if a2 <= config.TCRT_THRESHOLD_U16 else "EMPTY"
+        v1 = "PARCEL" if config.is_parcel_adc(a1) else "EMPTY"
+        v2 = "PARCEL" if config.is_parcel_adc(a2) else "EMPTY"
         print("Box 1 (GP26): %5d [%6s] | Box 2 (GP27): %5d [%6s]" % (a1, v1, a2, v2))
         _sleep_ms(250)
 
@@ -73,7 +75,7 @@ def test_ds18b20():
     ds = ds18x20.DS18X20(ow)
     roms = ds.scan()
     if not roms:
-        print("ERROR: No DS18B20 found on GP2 (check 4.7k pull-up to 3V3).")
+        print("ERROR: No DS18B20 found on GP2 (check module '-'/'+'/'S' wiring; bare probe needs 4.7k pull-up to 3V3).")
         return
     print("Found %d ROM(s): %s" % (len(roms), [r.hex() for r in roms]))
     ds.convert_temp()

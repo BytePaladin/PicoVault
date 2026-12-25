@@ -84,10 +84,13 @@ class PicoVaultApp:
             self._last_published_adc[bid] = adc
 
     def _sync_servos_to_state(self):
+        moved = False
         for bid in (1, 2):
             target = self.sm.boxes[bid].servo_angle
             if self.servos[bid].current_angle != target:
                 asyncio.create_task(self.servos[bid].set_angle(target))
+                moved = True
+        return moved
 
     async def task_keypad_and_oled(self):
         tick_count = 0
@@ -109,8 +112,8 @@ class PicoVaultApp:
                         res = self.sm.submit_keypad_pin(self.pin_buf)
                         self.pin_buf = ""
                         self.banner = res.get("code", "")
-                        self._sync_servos_to_state()
-                        self.mqtt.emit_result(res)
+                        moved = self._sync_servos_to_state()
+                        self.mqtt.emit_result(res, delay_camera_ms=config.CAMERA_STAGGER_MS if moved else 0)
                     else:
                         self.banner = "Need 6 digits"
                 elif key in "0123456789":
@@ -122,8 +125,8 @@ class PicoVaultApp:
                         res = self.sm.submit_keypad_pin(self.pin_buf)
                         self.pin_buf = ""
                         self.banner = res.get("code", "")
-                        self._sync_servos_to_state()
-                        self.mqtt.emit_result(res)
+                        moved = self._sync_servos_to_state()
+                        self.mqtt.emit_result(res, delay_camera_ms=config.CAMERA_STAGGER_MS if moved else 0)
 
                 self.oled.render_status(self.sm, self.mqtt.connected, self.pin_buf, self.banner)
 
@@ -134,17 +137,26 @@ class PicoVaultApp:
 
             await asyncio.sleep(config.KEYPAD_SCAN_MS / 1000.0)
 
+    def _handle_door_transition(self, bid, is_open):
+        """Handle debounced reed edge: sample fresh IR immediately on door close to prevent fast-slam race."""
+        if not is_open:
+            adc = self.tcrts[bid].read_u16_median()
+            self.sm.boxes[bid].update_adc(adc)
+            self._last_published_adc[bid] = adc
+        res = self.sm.set_door_open(bid, is_open)
+        moved = self._sync_servos_to_state()
+        self.mqtt.emit_result(res, delay_camera_ms=config.CAMERA_STAGGER_MS if moved else 0)
+        if res.get("events"):
+            self.banner = res["events"][0]["type"]
+        return res
+
     async def task_sensors(self):
         ir_cycle = 0
         while True:
             for bid in (1, 2):
                 changed, is_open = self.reeds[bid].poll()
                 if changed:
-                    res = self.sm.set_door_open(bid, is_open)
-                    self._sync_servos_to_state()
-                    self.mqtt.emit_result(res)
-                    if res.get("events"):
-                        self.banner = res["events"][0]["type"]
+                    self._handle_door_transition(bid, is_open)
 
             ir_cycle += 1
             if ir_cycle >= 5:  # Sample TCRT5000 every ~200ms
@@ -152,7 +164,7 @@ class PicoVaultApp:
                 for bid in (1, 2):
                     adc = self.tcrts[bid].read_u16_median()
                     prev_present = self.sm.boxes[bid].parcel_present
-                    new_present = adc <= config.TCRT_THRESHOLD_U16
+                    new_present = config.is_parcel_adc(adc)
                     delta = abs(adc - self._last_published_adc[bid])
                     if (new_present != prev_present) or delta >= 2500:
                         res = self.sm.set_parcel_present(bid, adc, emit_event=(new_present != prev_present))

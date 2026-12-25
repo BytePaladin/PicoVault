@@ -165,7 +165,7 @@ class BoxState:
         elif clamped > 65535:
             clamped = 65535
         self.adc_raw = clamped
-        self.parcel_present = clamped <= config.TCRT_THRESHOLD_U16
+        self.parcel_present = config.is_parcel_adc(clamped)
 
     def to_public_dict(self):
         """Public retained MQTT state: NEVER exposes PINs, passcodes, or photo URLs."""
@@ -827,8 +827,8 @@ class KioskStateMachine:
                     self._make_event(
                         "EMPTY_DROP_REJECTED",
                         "critical",
-                        "Box %d EMPTY DROP REJECTED! Door closed with TCRT5000 ADC=%d (> %d). Box remains RESERVED."
-                        % (box_id, box.adc_raw, config.TCRT_THRESHOLD_U16),
+                        "Box %d EMPTY DROP REJECTED! Door closed with TCRT5000 ADC=%d (%s %d). Box remains RESERVED."
+                        % (box_id, box.adc_raw, ">" if config.TCRT_ACTIVE_LOW else "<", config.TCRT_THRESHOLD_U16),
                         box_id=box_id,
                         flat_no=box.booking.flat_no,
                     )

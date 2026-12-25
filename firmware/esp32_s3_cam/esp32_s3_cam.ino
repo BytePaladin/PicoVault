@@ -132,8 +132,8 @@ static bool initCamera() {
 
   if (psramFound()) {
     cfg.fb_location = CAMERA_FB_IN_PSRAM;
-    cfg.fb_count = 2;
-    cfg.grab_mode = CAMERA_GRAB_LATEST;
+    cfg.fb_count = 1;
+    cfg.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   } else {
     cfg.fb_location = CAMERA_FB_IN_DRAM;
     cfg.fb_count = 1;
@@ -222,11 +222,13 @@ static bool uploadFrameToCloudinary(
   // Use setInsecure() to avoid root CA rotation lockouts on embedded flash.
   // Optional hardening: comment out setInsecure() and call client.setCACert(CLOUDINARY_ROOT_CA).
   client.setInsecure();
-  client.setTimeout(SOCKET_TIMEOUT_S);
+  client.setTimeout(SOCKET_TIMEOUT_S * 1000UL);
   client.setHandshakeTimeout(SOCKET_TIMEOUT_S);
 
-  if (!client.connect(CLOUDINARY_HOST, CLOUDINARY_PORT)) {
+  Serial.printf("[CAM] Captured %u bytes; connecting to %s...\n", (unsigned)fb->len, CLOUDINARY_HOST);
+  if (!client.connect(CLOUDINARY_HOST, CLOUDINARY_PORT, SOCKET_TIMEOUT_S * 1000)) {
     outError = "TLS connect failed to api.cloudinary.com";
+    Serial.println("[HTTP] " + outError);
     return false;
   }
 
@@ -247,16 +249,19 @@ static bool uploadFrameToCloudinary(
     if (written == 0) {
       client.stop();
       outError = "HTTPS socket write aborted mid-upload";
+      Serial.println("[HTTP] " + outError);
       return false;
     }
     offset += written;
   }
   client.print(postBody);
   client.flush();
+  Serial.println("[HTTP] Payload sent, reading Cloudinary response...");
 
-  // Read HTTP status & response body with explicit 10s deadline
+  // Read HTTP status & response body with explicit deadline (byte-by-byte header parse)
   uint32_t deadline = millis() + (SOCKET_TIMEOUT_S * 1000UL);
   String statusLine = "";
+  String headerLine = "";
   bool headersDone = false;
   String respBody;
 
@@ -265,19 +270,27 @@ static bool uploadFrameToCloudinary(
       delay(10);
       continue;
     }
+    int ch = client.read();
+    if (ch < 0) {
+      continue;
+    }
     if (!headersDone) {
-      String line = client.readStringUntil('\n');
-      line.trim();
-      if (statusLine.length() == 0) {
-        statusLine = line;
-      } else if (line.length() == 0) {
-        headersDone = true;
+      if (ch == '\n') {
+        headerLine.trim();
+        if (statusLine.length() == 0) {
+          statusLine = headerLine;
+          Serial.println("[HTTP] " + statusLine);
+        } else if (headerLine.length() == 0) {
+          headersDone = true;
+        }
+        headerLine = "";
+      } else if (ch != '\r') {
+        headerLine += (char)ch;
       }
     } else {
-      while (client.available() && respBody.length() < 4096) {
-        respBody += (char)client.read();
-      }
-      if (respBody.length() >= 4096) {
+      if (respBody.length() < 4096) {
+        respBody += (char)ch;
+      } else {
         break;
       }
     }
@@ -286,12 +299,14 @@ static bool uploadFrameToCloudinary(
 
   if (statusLine.indexOf("200") < 0 && statusLine.indexOf("201") < 0) {
     outError = statusLine.length() > 0 ? ("HTTP error: " + statusLine) : "Cloudinary HTTP timeout";
+    Serial.println("[HTTP] Failed: " + outError);
     return false;
   }
 
   outUrl = extractJsonString(respBody, "secure_url");
   if (outUrl.length() == 0) {
     outError = "Cloudinary response missing secure_url";
+    Serial.println("[HTTP] Body: " + respBody.substring(0, 240));
     return false;
   }
   return true;

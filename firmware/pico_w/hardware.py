@@ -120,7 +120,7 @@ class TcrtIrSensor:
         return samples[len(samples) // 2]
 
     def is_parcel_present(self):
-        return self.read_u16_median() <= config.TCRT_THRESHOLD_U16
+        return config.is_parcel_adc(self.read_u16_median())
 
 
 class TempSensor:
@@ -161,8 +161,8 @@ class TempSensor:
         if val is None or val < -40.0 or val > 125.0:
             return None
 
-        # Discard single power-on-reset 85.0 C artifact on initial conversion
-        if not self._first_read_done and abs(val - 85.0) < 0.05:
+        # Always discard DS18B20 85.0 C power-on-reset glitch (boot OR mid-run wire wiggle/brownout)
+        if abs(val - 85.0) < 0.05:
             self._first_read_done = True
             return None
 

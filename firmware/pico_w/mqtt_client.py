@@ -4,6 +4,11 @@ import gc
 import time
 
 try:
+    import uasyncio as asyncio
+except ImportError:
+    import asyncio
+
+try:
     import ujson as json
 except ImportError:
     import json
@@ -106,17 +111,36 @@ class PicoMqttBridge:
         topic = "%s/resp/%s" % (self.prefix, client_id)
         self.client.publish(topic, json.dumps(resp), retain=False, qos=0)
 
-    def emit_result(self, result):
+    async def _send_camera_delayed(self, req, delay_ms):
+        """Wait for SG90 servo PWM detach before triggering ESP32-S3 capture to prevent 5V rail brownout."""
+        try:
+            await asyncio.sleep(delay_ms / 1000.0)
+            if self.cam_uart is not None:
+                self.cam_uart.send_json(req)
+        except Exception:
+            pass
+
+    def _dispatch_camera_request(self, req, delay_camera_ms=0):
+        if self.cam_uart is None:
+            return
+        if delay_camera_ms and delay_camera_ms > 0:
+            try:
+                asyncio.create_task(self._send_camera_delayed(req, delay_camera_ms))
+                return
+            except Exception:
+                pass
+        try:
+            self.cam_uart.send_json(req)
+        except Exception:
+            pass
+
+    def emit_result(self, result, delay_camera_ms=0):
         """Dispatch response, events, media, UART camera requests, and retained state."""
         if not result:
             return
 
         for req in result.get("camera_requests", []):
-            if self.cam_uart is not None:
-                try:
-                    self.cam_uart.send_json(req)
-                except Exception:
-                    pass
+            self._dispatch_camera_request(req, delay_camera_ms=delay_camera_ms)
 
         try:
             client_id = result.get("client_id")

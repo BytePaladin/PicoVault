@@ -16,7 +16,7 @@ import types
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PICO_DIR = REPO_ROOT / "firmware" / "pico_w"
+PICO_DIR = Path(__file__).resolve().parents[1] / "pico_w"
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -159,8 +159,11 @@ class TestStateParityAndProtocol(unittest.TestCase):
             gmtime_fn=self.synced_gmtime,
             state_path=self.state_path,
         )
+        self._orig_tcrt_active_low = config.TCRT_ACTIVE_LOW
+        config.TCRT_ACTIVE_LOW = True
 
     def tearDown(self):
+        config.TCRT_ACTIVE_LOW = self._orig_tcrt_active_low
         self.tmpdir.cleanup()
 
     def test_public_state_schema_matches_simulator_and_omits_secrets(self):
@@ -338,8 +341,11 @@ class TestSafeguardsNTPAndAtomicFlash(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.state_path = str(Path(self.tmpdir.name) / "state.json")
+        self._orig_tcrt_active_low = config.TCRT_ACTIVE_LOW
+        config.TCRT_ACTIVE_LOW = True
 
     def tearDown(self):
+        config.TCRT_ACTIVE_LOW = self._orig_tcrt_active_low
         self.tmpdir.cleanup()
 
     def test_unsynced_ntp_returns_none_timestamps(self):
@@ -486,11 +492,16 @@ class TestMQTTClientAndHardwareDrivers(unittest.TestCase):
         self.assertEqual(servo._pwm.duty_history[-1], 0)  # auto-detached!
         self.assertEqual(servo._pwm.duty_history[-2], hardware.ServoDriver._angle_to_duty_u16(90))
 
-        # Median filter rejects single 5000 spike among ~58000 readings
-        tcrt = hardware.TcrtIrSensor(26, sample_count=7, machine_mod=FakeMachine)
-        tcrt.adc = FakeADC(FakePin(26), samples=[58100, 57900, 5000, 58050, 58200, 57950, 58000])
-        self.assertEqual(tcrt.read_u16_median(), 58000)
-        self.assertFalse(tcrt.is_parcel_present())
+        # Median filter rejects single 5000 spike among ~58000 readings (Active-LOW fixture)
+        orig_flag = config.TCRT_ACTIVE_LOW
+        config.TCRT_ACTIVE_LOW = True
+        try:
+            tcrt = hardware.TcrtIrSensor(26, sample_count=7, machine_mod=FakeMachine)
+            tcrt.adc = FakeADC(FakePin(26), samples=[58100, 57900, 5000, 58050, 58200, 57950, 58000])
+            self.assertEqual(tcrt.read_u16_median(), 58000)
+            self.assertFalse(tcrt.is_parcel_present())
+        finally:
+            config.TCRT_ACTIVE_LOW = orig_flag
 
         # Reed debounce test (immediate when debounce_ms=0 + noise rejection when debounce_ms=50)
         reed = hardware.ReedSwitchMonitor(16, debounce_ms=0, machine_mod=FakeMachine)
@@ -530,6 +541,175 @@ class TestMQTTClientAndHardwareDrivers(unittest.TestCase):
             wifi_portal.save_secrets(form, path=spath)
             loaded = wifi_portal.load_secrets(path=spath)
             self.assertEqual(loaded["emqx_host"], "test.emqxsl.com")
+
+
+class TestV81HardwareHardening(unittest.TestCase):
+    def test_tcrt_active_high_toggle_for_3pin_line_tracker(self):
+        orig_flag = config.TCRT_ACTIVE_LOW
+        try:
+            config.TCRT_ACTIVE_LOW = False
+            self.assertFalse(config.is_parcel_adc(500))
+            self.assertTrue(config.is_parcel_adc(64000))
+
+            tcrt = hardware.TcrtIrSensor(26, sample_count=5, machine_mod=FakeMachine)
+            tcrt.adc = FakeADC(FakePin(26), samples=[64200, 64500, 64100, 64300, 64400])
+            self.assertTrue(tcrt.is_parcel_present())
+
+            with tempfile.TemporaryDirectory() as tmp:
+                sm = KioskStateMachine(state_path=str(Path(tmp) / "st.json"), auto_load=False)
+                r = sm.handle_command({
+                    "cmd_id": "r-ah", "client_id": "c1", "action": "RESERVE",
+                    "box_id": 1, "flat_no": "4B", "passcode": "1234", "perishable": False,
+                })
+                sm.submit_keypad_pin(r["response"]["booking"]["drop_pin"])
+                sm.set_door_open(1, True)
+                sm.set_parcel_present(1, 64500)  # Active-HIGH parcel reading!
+                closed = sm.set_door_open(1, False)
+                self.assertEqual(sm.boxes[1].status, "OCCUPIED")
+                self.assertEqual(closed["events"][0]["type"], "PARCEL_DROPPED")
+        finally:
+            config.TCRT_ACTIVE_LOW = orig_flag
+
+    def test_ds18b20_rejects_mid_run_85c_reset_artifact(self):
+        import asyncio
+
+        class FakeOW:
+            def __init__(self, _pin):
+                pass
+
+        class FakeDS:
+            def __init__(self, _ow):
+                self.val = 85.0
+            def scan(self):
+                return [b"\x28\x01\x02\x03\x04\x05\x06\x07"]
+            def convert_temp(self):
+                pass
+            def read_temp(self, _rom):
+                return self.val
+
+        ow_mod = types.SimpleNamespace(OneWire=FakeOW)
+        ds_mod = types.SimpleNamespace(DS18X20=FakeDS)
+        ts = hardware.TempSensor(2, machine_mod=FakeMachine, onewire_mod=ow_mod, ds18x20_mod=ds_mod)
+
+        orig_sleep = hardware.asyncio.sleep
+        async def _fast_sleep(_s):
+            pass
+
+        async def _run():
+            ts._ds.val = 85.0
+            r1 = await ts.read_temp_c()
+            ts._ds.val = 26.5
+            r2 = await ts.read_temp_c()
+            ts._ds.val = 85.0  # mid-run loose wire power-on-reset glitch
+            r3 = await ts.read_temp_c()
+            return r1, r2, r3
+
+        hardware.asyncio.sleep = _fast_sleep
+        try:
+            r1, r2, r3 = asyncio.run(_run())
+        finally:
+            hardware.asyncio.sleep = orig_sleep
+
+        self.assertIsNone(r1)
+        self.assertEqual(r2, 26.5)
+        self.assertIsNone(r3)
+
+    def test_staggered_camera_capture_defers_uart_until_after_servo_detach(self):
+        import asyncio
+        import mqtt_client
+
+        sent_at = []
+
+        class FakeCam:
+            def send_json(self, req):
+                sent_at.append((asyncio.get_running_loop().time(), req))
+
+        sm = KioskStateMachine(auto_load=False)
+        bridge = mqtt_client.PicoMqttBridge(
+            secrets={"emqx_host": "test.emqxsl.com", "kiosk_id": "kiosk-01"},
+            state_machine=sm,
+            cam_uart=FakeCam(),
+        )
+
+        async def _run():
+            t0 = asyncio.get_running_loop().time()
+            bridge.emit_result(
+                {"camera_requests": [{"cmd": "CAPTURE", "req_id": "stag1", "box_id": 1, "kind": "DROP_OFF"}]},
+                delay_camera_ms=60,
+            )
+            self.assertEqual(len(sent_at), 0)  # Must NOT fire immediately while servo is moving
+            await asyncio.sleep(0.10)
+            self.assertEqual(len(sent_at), 1)
+            self.assertGreaterEqual(sent_at[0][0] - t0, 0.045)
+            self.assertEqual(sent_at[0][1]["req_id"], "stag1")
+
+        asyncio.run(_run())
+
+    def test_fast_slam_door_close_samples_fresh_ir_before_drop_check(self):
+        import asyncio
+        import main as pico_main
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as tmp:
+                orig_state_file = config.STATE_FILE
+                orig_detach = config.SERVO_DETACH_MS
+                orig_stagger = config.CAMERA_STAGGER_MS
+                orig_tcrt = config.TCRT_ACTIVE_LOW
+                config.STATE_FILE = str(Path(tmp) / "st.json")
+                config.SERVO_DETACH_MS = 10
+                config.CAMERA_STAGGER_MS = 20
+                config.TCRT_ACTIVE_LOW = True
+
+                orig_machine = sys.modules.get("machine")
+                orig_ow = sys.modules.get("onewire")
+                orig_ds = sys.modules.get("ds18x20")
+                sys.modules["machine"] = FakeMachine
+                sys.modules["onewire"] = types.SimpleNamespace(OneWire=lambda _p: None)
+                sys.modules["ds18x20"] = types.SimpleNamespace(DS18X20=lambda _ow: types.SimpleNamespace(scan=lambda: [], convert_temp=lambda: None, read_temp=lambda _r: 25.0))
+                try:
+                    oled = hardware.OledDisplay(machine_mod=FakeMachine)
+                    app = pico_main.PicoVaultApp(
+                        {"wifi_ssid": "x", "emqx_host": "test.emqxsl.com", "kiosk_id": "kiosk-01"},
+                        oled,
+                    )
+                    r = app.sm.handle_command({
+                        "cmd_id": "fs1", "client_id": "c1", "action": "RESERVE",
+                        "box_id": 1, "flat_no": "4B", "passcode": "1234", "perishable": False,
+                    })
+                    app.sm.submit_keypad_pin(r["response"]["booking"]["drop_pin"])
+                    app._sync_servos_to_state()
+                    app._handle_door_transition(1, True)
+
+                    # Box state STILL has stale empty reading (58000) because 200ms IR loop hasn't run yet!
+                    app.sm.boxes[1].update_adc(58000)
+                    self.assertFalse(app.sm.boxes[1].parcel_present)
+
+                    # Courier drops parcel and slams door immediately -> hardware ADC now reads 13000
+                    app.tcrts[1].adc = FakeADC(FakePin(26), samples=[13000] * 7)
+                    res_close = app._handle_door_transition(1, False)
+                    await asyncio.sleep(0.04)
+
+                    self.assertEqual(app.sm.boxes[1].status, "OCCUPIED")
+                    self.assertEqual(res_close["events"][0]["type"], "PARCEL_DROPPED")
+                finally:
+                    config.STATE_FILE = orig_state_file
+                    config.SERVO_DETACH_MS = orig_detach
+                    config.CAMERA_STAGGER_MS = orig_stagger
+                    config.TCRT_ACTIVE_LOW = orig_tcrt
+                    if orig_machine is None:
+                        sys.modules.pop("machine", None)
+                    else:
+                        sys.modules["machine"] = orig_machine
+                    if orig_ow is None:
+                        sys.modules.pop("onewire", None)
+                    else:
+                        sys.modules["onewire"] = orig_ow
+                    if orig_ds is None:
+                        sys.modules.pop("ds18x20", None)
+                    else:
+                        sys.modules["ds18x20"] = orig_ds
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

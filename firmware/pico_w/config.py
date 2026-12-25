@@ -1,15 +1,23 @@
 """Locked hardware pinout and protocol constants for PicoVault v8 (RP2040)."""
 
-FIRMWARE_VERSION = "v8.0-pico"
+FIRMWARE_VERSION = "v8.1-pico"
 DEFAULT_KIOSK_ID = "kiosk-01"
 
 # ---------------------------------------------------------------------------
 # Protocol & Sensor Thresholds (Exact parity with simulator/mock_locker.py)
 # ---------------------------------------------------------------------------
-TCRT_THRESHOLD_U16 = 30000        # <= 30000 means parcel present
-TCRT_EMPTY_ADC_NOMINAL = 58000    # Empty box high reflection reading
-TCRT_PARCEL_ADC_NOMINAL = 14000   # Parcel present low reading
+TCRT_THRESHOLD_U16 = 30000        # Threshold for parcel detection (0-65535)
+TCRT_ACTIVE_LOW = False           # True: <= threshold = parcel; False: >= threshold = parcel (3-pin IR jumps HIGH >30000 on parcel)
+TCRT_EMPTY_ADC_NOMINAL = 58000    # Empty box nominal reading (Active-LOW)
+TCRT_PARCEL_ADC_NOMINAL = 14000   # Parcel present nominal reading (Active-LOW)
 TCRT_SAMPLE_COUNT = 7             # Odd count for median spike rejection
+
+def is_parcel_adc(adc_raw):
+    """Return True when 16-bit ADC value indicates a parcel on the floor sensor."""
+    val = int(adc_raw)
+    if TCRT_ACTIVE_LOW:
+        return val <= TCRT_THRESHOLD_U16
+    return val >= TCRT_THRESHOLD_U16
 
 OVERHEAT_THRESHOLD_C = 32.0       # DS18B20 overheat threshold
 TEMP_POLL_INTERVAL_S = 10         # 1-Wire polling interval
@@ -26,6 +34,7 @@ SERVO_UNLOCK_ANGLE = 90
 SERVO_LOCK_US = 500               # 0 deg pulse width (microseconds)
 SERVO_UNLOCK_US = 1450            # 90 deg pulse width (microseconds)
 SERVO_DETACH_MS = 650             # Auto-detach PWM to prevent servo buzz/brownout
+CAMERA_STAGGER_MS = SERVO_DETACH_MS + 50  # Delay UART1 CAPTURE until servo PWM detaches (prevents 5V brownout)
 
 REED_DEBOUNCE_MS = 50
 KEYPAD_SCAN_MS = 25
@@ -57,7 +66,7 @@ OLED_ADDR = 0x3C
 OLED_WIDTH = 128
 OLED_HEIGHT = 64
 
-# DS18B20 1-Wire Temperature Probe (requires 4.7 kOhm pull-up to 3V3)
+# DS18B20 1-Wire Temperature Sensor (3-pin breakout has onboard pull-up; bare probe needs 4.7k to 3V3)
 DS18B20_PIN = 2                   # GP2
 DS18B20_GPIO_STR = "GP2"
 
