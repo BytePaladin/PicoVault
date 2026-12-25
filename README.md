@@ -1,6 +1,6 @@
-# PicoVault (v8) — Production Smart Parcel Delivery Kiosk
+# PicoVault — Production Smart Parcel Delivery Kiosk
 
-**PicoVault** (`PV`) is a 2-Box Resident-Booked Shared Building Smart Parcel Delivery Kiosk (CSE331L Embedded Systems Project).
+**PicoVault** (`PV`) is a 2-Box Resident-Booked Shared Building Smart Parcel Delivery Kiosk (CSE331 Embedded Systems Project).
 
 In **v8**, the browser holds **zero EMQX credentials**. All user actions go through **Vercel Serverless Functions (`/api/*`)** authenticated with `HttpOnly`, `Secure`, `SameSite=Lax` JWT cookies, backed by **Neon Serverless Postgres** and synchronized in real time via an **EMQX Cloud Serverless HTTP Webhook**.
 
