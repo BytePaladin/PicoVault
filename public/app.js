@@ -432,8 +432,19 @@
         const mine = myBookings.find(
           (b) => b.is_mine && b.box_id === bid && (b.status === "RESERVED" || b.status === "OCCUPIED")
         );
+        const activeReserved = myBookings.find(
+          (b) => b.box_id === bid && b.status === "RESERVED"
+        );
         if (mine) {
           btns.push(`<button class="btn btn-secondary" data-view-mine="1" type="button">View My PINs & Photos</button>`);
+        }
+        if (box.status === "RESERVED" && (mine?.status === "RESERVED" || isAdmin)) {
+          const targetId = mine?.booking_id || box.booking_id || activeReserved?.booking_id || "";
+          btns.push(
+            `<button class="btn btn-danger" data-cancel-box="${bid}" data-cancel-booking-id="${escapeHtml(
+              targetId
+            )}" type="button">Cancel Reservation</button>`
+          );
         }
       }
       if (box.tamper_alert && isAdmin) {
@@ -446,6 +457,14 @@
       });
       actionsEl.querySelectorAll("[data-view-mine]").forEach((btn) => {
         btn.addEventListener("click", () => switchTab("bookings"));
+      });
+      actionsEl.querySelectorAll("[data-cancel-box]").forEach((btn) => {
+        btn.addEventListener("click", () =>
+          handleCancelBooking(
+            btn.getAttribute("data-cancel-booking-id") || null,
+            Number(btn.getAttribute("data-cancel-box"))
+          )
+        );
       });
       actionsEl.querySelectorAll("[data-box-clear-tamper]").forEach((btn) => {
         btn.addEventListener("click", () => handleClearTamper(Number(btn.getAttribute("data-box-clear-tamper"))));
@@ -558,7 +577,11 @@
     });
 
     list.querySelectorAll("[data-cancel-booking]").forEach((btn) => {
-      btn.addEventListener("click", () => handleCancelBooking(btn.getAttribute("data-cancel-booking")));
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-cancel-booking");
+        const bk = bookings.find((b) => b.booking_id === id);
+        handleCancelBooking(id, bk?.box_id || null);
+      });
     });
 
     list.querySelectorAll("[data-photo-booking]").forEach((btn) => {
@@ -661,6 +684,75 @@
       });
     });
 
+    const bookingsBody = $("adminBookingsBody");
+    if (bookingsBody) {
+      const dbActive = (state.snapshot?.bookings || []).filter(
+        (b) => b.status === "RESERVED" || b.status === "OCCUPIED"
+      );
+      const rows = dbActive.map((b) => ({
+        box_id: b.box_id,
+        booking_id: b.booking_id,
+        flat_no: b.flat_no,
+        account_number: b.account_number,
+        status: b.status,
+        synced: true,
+      }));
+      // Also surface any live kiosk RESERVED/OCCUPIED box missing from DB bookings
+      const kioskBoxes = state.snapshot?.kiosk?.boxes || {};
+      for (const bid of [1, 2]) {
+        const kb = kioskBoxes[String(bid)];
+        if (!kb || (kb.status !== "RESERVED" && kb.status !== "OCCUPIED")) continue;
+        const alreadyListed = rows.some(
+          (r) => (kb.booking_id && r.booking_id === kb.booking_id) || r.box_id === bid
+        );
+        if (!alreadyListed) {
+          rows.push({
+            box_id: bid,
+            booking_id: kb.booking_id || "",
+            flat_no: kb.flat_no || "--",
+            account_number: "Unsynced (kiosk only)",
+            status: kb.status,
+            synced: false,
+          });
+        }
+      }
+
+      if (rows.length === 0) {
+        bookingsBody.innerHTML = `<tr><td colspan="6" class="muted small">No active reservations or occupied boxes.</td></tr>`;
+      } else {
+        bookingsBody.innerHTML = rows
+          .map(
+            (r) => `
+            <tr>
+              <td>Box ${escapeHtml(r.box_id)}</td>
+              <td><code>${escapeHtml(r.booking_id || "--")}</code></td>
+              <td>${escapeHtml(r.flat_no || "--")}</td>
+              <td>${escapeHtml(r.account_number || "--")}</td>
+              <td><span class="status-badge status-${escapeHtml(r.status.toLowerCase())}">${escapeHtml(r.status)}</span></td>
+              <td>
+                ${
+                  r.status === "RESERVED"
+                    ? `<button class="btn btn-danger btn-sm" data-admin-cancel-box="${escapeHtml(
+                        r.box_id
+                      )}" data-admin-cancel-id="${escapeHtml(r.booking_id || "")}" type="button">Cancel</button>`
+                    : `<span class="small muted">Awaiting pickup</span>`
+                }
+              </td>
+            </tr>`
+          )
+          .join("");
+
+        bookingsBody.querySelectorAll("[data-admin-cancel-box]").forEach((btn) => {
+          btn.addEventListener("click", () =>
+            handleCancelBooking(
+              btn.getAttribute("data-admin-cancel-id") || null,
+              Number(btn.getAttribute("data-admin-cancel-box"))
+            )
+          );
+        });
+      }
+    }
+
     const mediaGrid = $("intruderMediaGrid");
     const intruder = state.snapshot?.intruder_media || [];
     if (intruder.length === 0) {
@@ -718,11 +810,20 @@
     $("photoModal").classList.remove("hidden");
   }
 
-  async function handleCancelBooking(bookingId) {
+  async function handleCancelBooking(bookingId, boxId = null) {
+    const label = boxId
+      ? `Box ${boxId}${bookingId ? ` (${bookingId})` : ""}`
+      : `reservation ${bookingId || ""}`;
+    if (!window.confirm(`Cancel ${label} and release the box?`)) {
+      return;
+    }
+    const payload = {};
+    if (bookingId) payload.booking_id = bookingId;
+    if (boxId === 1 || boxId === 2) payload.box_id = boxId;
     try {
       const res = await apiFetch("/api/kiosk/cancel", {
         method: "POST",
-        body: JSON.stringify({ booking_id: bookingId }),
+        body: JSON.stringify(payload),
       });
       showToast(res.message || "Reservation cancelled.", "ok");
       await refreshSnapshot();
